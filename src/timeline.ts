@@ -1,6 +1,6 @@
 import { useMemo, useRef } from 'react'
 
-type Timeline<State, Action> = { actions: Action[]; frames: State[] }
+type Timeline<State, Action> = { actions: Action[]; frames: State[]; failedStep?: number }
 
 export function advanceTimeline<State, Action>(
   initial: () => State, apply: (state: State, action: Action) => State, actions: Action[], previous?: Timeline<State, Action>,
@@ -13,11 +13,13 @@ export function advanceTimeline<State, Action>(
   const frames = previous ? previous.frames.slice(0, common + 1) : [initial()]
   for (let index = common; index < actions.length; index++) {
     const current = frames[frames.length - 1]
-    const next = apply(current, actions[index])
+    // A legacy action can be rejected by a rule or throw while decoding its payload.
+    let next: State
+    try { next = apply(current, actions[index]) } catch { break }
     if (next === current) break
     frames.push(next)
   }
-  return { actions, frames }
+  return { actions, frames, failedStep: frames.length <= actions.length ? frames.length : undefined }
 }
 
 export function useTimeline<State, Action>(key: object | string, initial: () => State, apply: (state: State, action: Action) => State, actions: Action[]) {
@@ -26,6 +28,6 @@ export function useTimeline<State, Action>(key: object | string, initial: () => 
     const previous = cache.current?.key === key ? cache.current.result : undefined
     const result = advanceTimeline(initial, apply, actions, previous)
     cache.current = { key, result }
-    return result.frames
+    return result
   }, [key, actions, initial, apply])
 }

@@ -53,10 +53,11 @@ type Props = {
   save(action: CardAction, next: Table): void
 }
 
-export function CardDesk({ match, settings, profileName, reviewing, paused, onBack, onReview, onNew, onSettings, save }: Props) {
+export function CardDesk({ match, settings, profileName, reviewing: requestedReview, paused, onBack, onReview, onNew, onSettings, save }: Props) {
   const initial = useCallback(() => deal(match.options, match.seed), [match.options, match.seed])
-  const frames = useTimeline(match.id, initial, advance, match.actions)
-  const [step, setStep] = useState(0)
+  const { frames, failedStep } = useTimeline(match.id, initial, advance, match.actions)
+  const reviewing = requestedReview || failedStep !== undefined
+  const [step, setStep] = useState(failedStep && !requestedReview ? frames.length - 1 : 0)
   const [visibleStep, reveal] = useState<number>()
   const [chosen, choose] = useState<number[]>([])
   const [rulesOpen, showRules] = useState(false)
@@ -78,6 +79,7 @@ export function CardDesk({ match, settings, profileName, reviewing, paused, onBa
   const lastPower = table.last && powerHands.includes(table.last.pattern.kind)
 
   function commit(move: CardAction) {
+    if (reviewing) return
     const next = advance(table, move)
     if (next === table) return
     playSound(table, move, next, settings, match.mode === 'solo')
@@ -105,6 +107,7 @@ export function CardDesk({ match, settings, profileName, reviewing, paused, onBa
         <p>{match.rules} · {match.mode === 'solo' ? '人机牌桌' : fourSeats ? '四人同屏接力' : '三人同屏接力'}</p></div>
       <button className="icon-button desk-settings" aria-label="对局设置" onClick={onSettings}><Settings2 size={20} /></button>
     </header>
+    {failedStep !== undefined && <p className="storage-error" role="alert">第 {failedStep} 步无法重放。可查看此前的 {failedStep - 1} 步，原始记录已保留。</p>}
     <div className={'felt-table' + (lastPower ? ' power-table' : '')}>
       <div className={'table-seats' + (fourSeats ? ' four-seats' : '')}>{seats.map(seat => <div className={'table-seat' + (seat === table.turn && active ? ' table-current' : '')} key={seat}>
         <strong>{players[seat]}</strong><span>{role(table, seat)} · {table.hands[seat].length} 张</span></div>)}</div>

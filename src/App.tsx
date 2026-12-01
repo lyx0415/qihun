@@ -14,7 +14,7 @@ import { defaultGo } from './rules/go'
 import { defaultGomoku } from './rules/gomoku'
 import type { FlightOptions, GameId, GoOptions, GomokuOptions, Move, Position, Side, XiangqiOptions } from './rules/types'
 import { xiangqiHandicaps } from './rules/xiangqi'
-import { activeProfile, addProfile, exportHistory, makeId, saveMatch, updateProfile, useStore } from './store'
+import { activeProfile, addProfile, exportHistory, makeId, sameRecord, saveMatch, updateProfile, useStore } from './store'
 import type { AppData, Match, Mode, Settings } from './store'
 import { Dialog, GameIcon } from './ui'
 
@@ -62,7 +62,7 @@ const boardCollection = [
 ] as const
 
 export default function App() {
-  const { data, ready, error, update } = useStore()
+  const { data, ready, error, update, updateSettings } = useStore()
   const [route, setRoute] = useState(readRoute)
   const [setup, setSetup] = useState<GameId>()
   const [cardSetup, setCardSetup] = useState<CardGame>()
@@ -149,7 +149,7 @@ export default function App() {
     else openSetup(game)
   }
 
-  function start() {
+  async function start() {
     if (!setup) return
     const gridOptions = setup === 'go' ? goOptions : setup === 'gomoku' ? gomokuOptions
       : setup === 'xiangqi' && handicap !== undefined ? { handicapPiece } : undefined
@@ -157,7 +157,9 @@ export default function App() {
       : setup !== 'xiangqi' || handicap === undefined ? '' : ` · ${rules[setup].sides[handicap]}${xiangqiHandicaps[handicapPiece]}`)
     const match: Match = { id: makeId(), game: setup, variant, mode: setupMode, human, level, handicap,
       flightOptions: setup === 'flight' ? flightOptions : undefined, gridOptions, started: new Date().toISOString(), moves: [] }
-    update(state => saveMatch(state, match))
+    const saved = await update(state => sameRecord(activeProfile(state).active[setup], profile.active[setup])
+      ? saveMatch(state, match) : state)
+    if (!saved) return
     setSetup(undefined)
     unlockAudio()
     syncVolume(data.settings.volume, data.settings.musicVolume, data.settings.voiceVolume)
@@ -169,7 +171,7 @@ export default function App() {
     if (!currentMatch) return
     update(state => {
       const active = activeProfile(state).active[currentMatch.game]
-      if (active?.id !== currentMatch.id || active.moves !== currentMatch.moves) return state
+      if (!active || !sameRecord(active, currentMatch)) return state
       return saveMatch(state, { ...active, moves: [...active.moves, move] }, next.result)
     })
   }
@@ -178,7 +180,7 @@ export default function App() {
     if (!currentMatch) return
     update(state => {
       const active = activeProfile(state).active[currentMatch.game]
-      if (active?.id !== currentMatch.id || active.moves !== currentMatch.moves) return state
+      if (!active || !sameRecord(active, currentMatch)) return state
       return saveMatch(state, { ...active, moves: active.moves.slice(0, length) })
     })
   }
@@ -188,7 +190,7 @@ export default function App() {
     if (patch.sound) effect('move', true, data.settings.soundStyle)
     if (patch.voice === false) stopVoice()
     if (patch.voice === true) announce('check', true)
-    update(state => ({ ...state, settings: { ...state.settings, ...patch } }))
+    updateSettings(patch)
   }
 
   function openCard(game: CardGame, newMatch = false) {
@@ -205,7 +207,7 @@ export default function App() {
     setCardSetup(game)
   }
 
-  function startCards() {
+  async function startCards() {
     if (!cardSetup) return
     const id = makeId()
     const match: CardMatch = {
@@ -215,7 +217,9 @@ export default function App() {
         : `三人每手 ${deckSize} 张 · ` + (mustBeat ? '有大必管' : '可主动过牌') + ' v1',
       actions: [],
     }
-    update(state => updateProfile(state, account => ({ ...account, cards: { ...account.cards, [cardSetup]: match } })))
+    const saved = await update(state => updateProfile(state, account => sameRecord(account.cards?.[cardSetup], profile.cards?.[cardSetup])
+      ? { ...account, cards: { ...account.cards, [cardSetup]: match } } : account))
+    if (!saved) return
     setCardSetup(undefined)
     effect('flip', data.settings.sound, data.settings.soundStyle)
     if (data.settings.voice) intro.current = 'deal'
@@ -227,7 +231,7 @@ export default function App() {
     const game = currentCard.options.game
     update(state => updateProfile(state, account => {
       const active = account.cards?.[game]
-      if (active?.id !== currentCard.id || active.actions !== currentCard.actions) return account
+      if (!active || !sameRecord(active, currentCard)) return account
       const match = { ...active, actions: [...active.actions, action] }
       const cards = { ...account.cards, [game]: match }
       if (!next.result) return { ...account, cards }

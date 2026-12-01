@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core'
+import { openWebArchive, editWebArchive, type WebArchive } from './web-archive'
 import { Preferences } from '@capacitor/preferences'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Difficulty } from './rules/ai'
@@ -73,7 +74,10 @@ export function activeProfile(data: AppData) {
 }
 
 export function updateProfile(data: AppData, edit: (profile: Profile) => Profile): AppData {
-  return { ...data, profiles: data.profiles.map(profile => profile.id === data.current ? edit(profile) : profile) }
+  const prior = activeProfile(data)
+  const profile = edit(prior)
+  if (profile === prior) return data
+  return { ...data, profiles: data.profiles.map(item => item.id === profile.id ? profile : item) }
 }
 
 export function saveMatch(data: AppData, match: Match, result?: Result): AppData {
@@ -104,7 +108,33 @@ function decode(raw: string): AppData {
   return { ...data, current: activeProfile(data).id, settings: { ...defaults, ...data.settings } }
 }
 
+function readLegacy(): AppData {
+  const raw = localStorage.getItem(key)
+  return raw ? decode(raw) : initial
+}
+
+// IndexedDB returns structured clones. Compare the recorded position across tabs as well as within one render.
+export function sameRecord<T extends Match | CardMatch>(saved: T | undefined, displayed: T | undefined) {
+  return saved === displayed || (saved?.id === displayed?.id && JSON.stringify(saved) === JSON.stringify(displayed))
+}
+
+const settingPrefix = 'qihun.setting.v1.'
+
+function readWebSettings(): Partial<Settings> {
+  const settings: Partial<Settings> = {}
+  for (const [field, fallback] of Object.entries(defaults)) {
+    const raw = localStorage.getItem(settingPrefix + field)
+    if (raw === null) continue
+    try {
+      const value: unknown = JSON.parse(raw)
+      if (typeof value === typeof fallback) Object.assign(settings, { [field]: value })
+    } catch { /* An unreadable preference falls back to its migrated value. */ }
+  }
+  return settings
+}
+
 export function useStore() {
+  const [webSettings, setWebSettings] = useState<Partial<Settings>>({})
   const [data, setData] = useState(initial)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
@@ -112,49 +142,113 @@ export function useStore() {
   const writes = useRef(Promise.resolve())
   const writable = useRef(true)
 
+  const database = useRef<WebArchive | undefined>(undefined)
+
   useEffect(() => {
+    let closed = false
     async function load() {
       try {
-        const raw = native ? (await Preferences.get({ key })).value : localStorage.getItem(key)
-        if (raw) current.current = decode(raw)
+        if (native) {
+          const raw = (await Preferences.get({ key })).value
+          if (raw) current.current = decode(raw)
+        } else {
+          const archive = await openWebArchive()
+          if (closed) { archive.db.close(); return }
+          database.current = archive
+          current.current = await editWebArchive(archive, readLegacy, data => data)
+          syncSettings()
+        }
         setData(current.current)
       } catch {
         writable.current = false
-        setError('无法读取原存档，本次对局只在当前会话保留。')
+        if (!native) {
+          try { current.current = readLegacy() } catch { /* Keep the original archive for recovery. */ }
+          setData(current.current)
+        }
+        setError('无法读取本地档案，本次对局只在当前会话保留。')
       } finally {
-        setReady(true)
+        if (!closed) setReady(true)
+      }
+    }
+    function syncSettings(event?: StorageEvent) {
+      if (event?.key && !event.key.startsWith(settingPrefix)) return
+      try {
+        setWebSettings(readWebSettings())
+      } catch {
+        setError('无法读取浏览器偏好设置，已使用档案中的设置。')
       }
     }
     void load()
-  }, [])
-
-  const update = useCallback((edit: (old: AppData) => AppData) => {
-    const next = edit(current.current)
-    if (next === current.current) return
-    current.current = next
-    setData(next)
-    if (!writable.current) return
-    const raw = JSON.stringify(next)
-    if (native) {
-      writes.current = writes.current.then(async () => {
-        try {
-          await Preferences.set({ key, value: raw })
-          setError('')
-        } catch {
-          setError('本地保存失败，请检查设备空间。')
-        }
-      })
-    } else {
-      try {
-        localStorage.setItem(key, raw)
-        setError('')
-      } catch {
-        setError('本地保存失败，请检查浏览器存储权限或空间。')
-      }
+    if (!native) window.addEventListener('storage', syncSettings)
+    return () => {
+      closed = true
+      window.removeEventListener('storage', syncSettings)
+      database.current?.db.close()
     }
   }, [])
 
-  return { data, ready, error, update }
+  const update = useCallback((edit: (old: AppData) => AppData) => {
+    const apply = (latest: AppData) => latest.current === data.current ? edit(latest) : latest
+    if (native || !writable.current) {
+      const prior = current.current
+      const next = apply(prior)
+      if (next === prior) return Promise.resolve(false)
+      current.current = next
+      setData(next)
+      if (writable.current) {
+        writes.current = writes.current.then(async () => {
+          try {
+            await Preferences.set({ key, value: JSON.stringify(next) })
+            setError('')
+          } catch {
+            setError('本地保存失败，请检查设备空间。')
+          }
+        })
+      }
+      return Promise.resolve(true)
+    }
+
+    const run = async () => {
+      let accepted = false
+      try {
+        const next = await editWebArchive(database.current!, readLegacy, latest => {
+          const updated = apply(latest)
+          accepted = updated !== latest
+          return updated
+        })
+        current.current = next
+        setData(next)
+        setError(accepted ? '' : '档案已更新，本次操作未保存。请查看最新局面。')
+        return accepted
+      } catch {
+        setError('本次操作未保存，请检查浏览器存储空间后重试。')
+        return false
+      }
+    }
+    const pending = writes.current.then(run)
+    writes.current = pending.then(() => {})
+    return pending
+  }, [data.current])
+
+  function updateSettings(patch: Partial<Settings>) {
+    if (native || !writable.current) {
+      void update(state => ({ ...state, settings: { ...state.settings, ...patch } }))
+      return
+    }
+    // A preference is durable before the input handler returns, including on immediate reload.
+    try {
+      for (const [field, value] of Object.entries(patch)) {
+        localStorage.setItem(settingPrefix + field, JSON.stringify(value))
+      }
+      setWebSettings(previous => ({ ...previous, ...patch }))
+      setError('')
+    } catch {
+      setError('设置未能完整保存，请检查浏览器存储空间后重试。')
+    }
+  }
+
+  const visible = native ? data : { ...data, settings: { ...data.settings, ...webSettings } }
+  return { data: visible, ready, error, update, updateSettings }
 }
 
 export function exportHistory(data: AppData) {

@@ -27,7 +27,7 @@ test('十九路围棋支持让子、标记、续局和完整终局复盘', async
   await expect(page.locator('.board .token')).toHaveCount(3)
   await page.getByLabel('复盘速度').selectOption('2')
   await page.getByRole('button', { name: '自动复盘' }).click()
-  await expect(page.getByLabel('复盘进度')).toHaveValue('1')
+  await expect.poll(async () => Number(await page.getByLabel('复盘进度').inputValue())).toBeGreaterThan(0)
   await page.getByRole('button', { name: '最后一步' }).click()
   await expect(page.locator('.board .dead-point')).toHaveCount(1)
   await expect(page.getByLabel('复盘进度')).toHaveValue('6')

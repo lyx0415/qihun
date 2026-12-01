@@ -34,14 +34,15 @@ type Props = {
   onSettings: () => void
 }
 
-export function MatchDesk({ match, settings, name, reviewing, paused, onMove, onUndo, onBack, onNew, onReview, onSettings }: Props) {
+export function MatchDesk({ match, settings, name, reviewing: requestedReview, paused, onMove, onUndo, onBack, onNew, onReview, onSettings }: Props) {
   const game = useMemo(() => configuredRules(match.game, match.gridOptions), [match.game, match.gridOptions])
   const initial = useCallback(() => game.initial(match.id, match.handicap, match.flightOptions),
     [game, match.id, match.handicap, match.flightOptions])
   const pushMove = useCallback((prior: Position, action: Move) => play(game, prior, action), [game])
-  const frames = useTimeline(match.id, initial, pushMove, match.moves)
+  const { frames, failedStep } = useTimeline(match.id, initial, pushMove, match.moves)
   const final = frames[frames.length - 1]
-  const [step, setStep] = useState(0)
+  const reviewing = requestedReview || failedStep !== undefined
+  const [step, setStep] = useState(failedStep && !requestedReview ? frames.length - 1 : 0)
   const cursor = reviewing ? Math.min(step, frames.length - 1) : frames.length - 1
   const position = frames[cursor]
   const [selected, select] = useState<number>()
@@ -90,6 +91,7 @@ export function MatchDesk({ match, settings, name, reviewing, paused, onMove, on
   const estimate = useMemo(() => scoring && areaScore(position.board, goKomi, scoring.dead), [position.board, scoring, goKomi])
 
   function commit(move: Move) {
+    if (reviewing) return false
     const next = play(game, position, move)
     if (next === position) return false
     unlockAudio()
@@ -237,6 +239,7 @@ export function MatchDesk({ match, settings, name, reviewing, paused, onMove, on
       <div><h1>{game.name}{reviewing ? '复盘' : ''}</h1><p>{match.mode === 'local' ? '同屏对弈' : `人机对弈${game.id === 'flight' || game.id === 'dark' ? '' : ` · ${levels[match.level]}`}`}<span> · </span>{match.variant}</p></div>
       <button className="icon-button desk-settings" onClick={onSettings} aria-label="对局设置"><Settings2 size={22} /></button>
     </header>
+    {failedStep !== undefined && <p className="storage-error" role="alert">第 {failedStep} 步无法重放。可查看此前的 {failedStep - 1} 步，原始记录已保留。</p>}
     <div className="desk-columns">
       <section className="board-area">
         {flight ? <div className="flight-seats">{flightSeatOrder(flight.planes.length).map(player)}</div> : player(flipped ? 0 : 1)}
