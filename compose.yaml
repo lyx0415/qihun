@@ -1,0 +1,49 @@
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: qihun
+      POSTGRES_USER: qihun
+      POSTGRES_PASSWORD: ${ROOM_DB_PASSWORD:?generate a database password}
+    volumes:
+      - room_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qihun -d qihun"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  app:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://qihun:${ROOM_DB_PASSWORD}@db:5432/qihun
+      ROOM_BEHIND_PROXY: "1"
+      ROOM_CLIENT_ORIGINS: ${ROOM_CLIENT_ORIGINS:-https://localhost}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4174/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 4s
+      retries: 10
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      ROOM_DOMAIN: ${ROOM_DOMAIN:?set your domain name}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - room_tls:/data
+    depends_on:
+      app:
+        condition: service_healthy
+volumes:
+  room_db:
+  room_tls:

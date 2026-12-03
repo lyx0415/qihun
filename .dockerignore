@@ -1,0 +1,9 @@
+.git
+.env
+.env.*
+node_modules
+test-results
+dist
+room-build
+artifacts
+android

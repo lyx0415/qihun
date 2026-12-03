@@ -1,3 +1,4 @@
+import { RoomPage } from './rooms/RoomPage'
 import { GoSetup, FlightSetup } from './GameSetup'
 import { HistoryPage } from './HistoryPage'
 import { ArrowDownRight, ArrowRight, BookOpen, Bot, ChevronRight, CircleHelp, Clock3, Dices, Grid2X2, Home, Leaf, Play, Plus, Settings2, Spade, Swords, UserRound, Users, Volume2 } from 'lucide-react'
@@ -23,6 +24,7 @@ import { Dialog, GameIcon } from './ui'
 const sections = [
   { id: 'home', label: '大厅', icon: Home },
   { id: 'library', label: '棋类', icon: Grid2X2 },
+  { id: 'rooms', label: '好友房', icon: Users },
   { id: 'cards', label: '牌类', icon: Spade },
   { id: 'history', label: '棋谱', icon: BookOpen },
   { id: 'settings', label: '设置', icon: Settings2 },
@@ -329,6 +331,7 @@ export default function App() {
           </button>)}
         </section>}
       </section>}
+      {route.section === 'rooms' && <RoomPage key={profile.id} profileId={profile.id} settings={data.settings} />}
       {route.section === 'history' && <HistoryPage key={profile.id} profile={profile} update={update} download={download}
         board={(match, review) => review ? navigate('review', match.game, match.id) : continueMatch(match)}
         card={(match, review) => navigate(review ? 'card-review' : 'table', match.options.game, match.id)}

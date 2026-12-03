@@ -13,3 +13,5 @@ android/local.properties
 *.aab
 *.iml
 .idea/
+
+room-build/

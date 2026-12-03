@@ -372,3 +372,7 @@ input[type=range] { max-width: 43%; accent-color: var(--green); }
   .match-aside .aside-tools { order: -1; }
   .match-aside:has(.result-panel) .result-panel { order: -2; }
 }
+
+.room-entry, .room-entry form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.room-entry label { display: grid; gap: 4px; }
+.room-entry input { font: inherit; padding: 8px; max-width: 100%; }

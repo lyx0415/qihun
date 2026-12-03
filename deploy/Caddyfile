@@ -1,0 +1,4 @@
+{$ROOM_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy {$ROOM_UPSTREAM:app:4174}
+}
