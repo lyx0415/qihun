@@ -35,7 +35,7 @@ type Props = {
 }
 
 export function MatchDesk({ match, settings, name, reviewing: requestedReview, paused, onMove, onUndo, onBack, onNew, onReview, onSettings }: Props) {
-  const game = useMemo(() => configuredRules(match.game, match.gridOptions), [match.game, match.gridOptions])
+  const game = useMemo(() => configuredRules(match.game, match.gridOptions, match.ruleVersion), [match.game, match.gridOptions, match.ruleVersion])
   const initial = useCallback(() => game.initial(match.id, match.handicap, match.flightOptions),
     [game, match.id, match.handicap, match.flightOptions])
   const pushMove = useCallback((prior: Position, action: Move) => play(game, prior, action), [game])
@@ -139,7 +139,7 @@ export function MatchDesk({ match, settings, name, reviewing: requestedReview, p
         worker = new Worker(new URL('./ai.worker.ts', import.meta.url), { type: 'module' })
         worker.onmessage = (event: MessageEvent<Move | null>) => deliver(event.data)
         worker.onerror = fallback
-        worker.postMessage({ game: game.id, grid: match.gridOptions, position, level: match.level })
+        worker.postMessage({ game: game.id, grid: match.gridOptions, version: match.ruleVersion, position, level: match.level })
       } catch {
         fallback()
       }
@@ -197,7 +197,7 @@ export function MatchDesk({ match, settings, name, reviewing: requestedReview, p
       hintWorker.current = worker
       worker.onmessage = (event: MessageEvent<Move | null>) => { worker.terminate(); show(event.data) }
       worker.onerror = () => { worker.terminate(); show(chooseMove(game, position, 'novice', 60)) }
-      worker.postMessage({ game: game.id, grid: match.gridOptions, position, level: 'novice' })
+      worker.postMessage({ game: game.id, grid: match.gridOptions, version: match.ruleVersion, position, level: 'novice' })
     } catch {
       show(chooseMove(game, position, 'novice', 60))
     }

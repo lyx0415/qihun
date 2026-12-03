@@ -1,12 +1,14 @@
-import { ArrowDownToLine, ArrowDownRight, ArrowRight, BookOpen, Bot, ChevronRight, CircleHelp, Clock3, Dices, Grid2X2, Home, Leaf, Play, Plus, Settings2, Spade, Swords, Trophy, UserRound, Users, Volume2 } from 'lucide-react'
+import { GoSetup, FlightSetup } from './GameSetup'
+import { HistoryPage } from './HistoryPage'
+import { ArrowDownRight, ArrowRight, BookOpen, Bot, ChevronRight, CircleHelp, Clock3, Dices, Grid2X2, Home, Leaf, Play, Plus, Settings2, Spade, Swords, UserRound, Users, Volume2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { announce, effect, musicNames, reconcileMusic, stopVoice, syncMusic, syncVolume, unlockAudio } from './audio'
 import type { MusicChoice, VoiceCue } from './audio'
 import { CardDesk } from './cards/CardDesk'
-import { names as cardNames } from './cards/rules'
+import { names as cardNames, supportsCardVersion } from './cards/rules'
 import type { CardAction, CardGame, CardLevel, CardMatch, CardMode, Table } from './cards/rules'
 import { MatchDesk } from './MatchDesk'
-import { configuredRules, games, rules } from './rules'
+import { configuredRules, games, rules, supportsBoardVersion } from './rules'
 import type { Difficulty } from './rules/ai'
 import type { SoundCue } from './rules/feedback'
 import { defaultFlight, playerCounts } from './rules/flight'
@@ -39,10 +41,6 @@ function readRoute(): Route {
 
 function navigate(section: Route['section'], game?: GameId | CardGame, id?: string) {
   location.hash = game && id ? `${section}/${game}/${id}` : section
-}
-
-function shortDate(iso: string) {
-  return new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
 }
 
 const gameMeta: Record<GameId, string> = {
@@ -81,7 +79,6 @@ export default function App() {
   const [gomokuOptions, setGomokuOptions] = useState<GomokuOptions>(defaultGomoku)
   const [inMatchSettings, setInMatchSettings] = useState(false)
   const [name, setName] = useState('')
-  const [filter, setFilter] = useState<GameId | 'all'>('all')
   const [backup, setBackup] = useState('')
   const intro = useRef<VoiceCue | undefined>(undefined)
 
@@ -116,6 +113,7 @@ export default function App() {
   if (!ready) return <div className="loading"><Leaf size={28} /><span>正在读取本地棋谱…</span></div>
   const profile = activeProfile(data)
   const ongoing = Object.values(profile.active).sort((a, b) => Number(b.game === 'xiangqi') - Number(a.game === 'xiangqi') || b.started.localeCompare(a.started))
+  const completedCount = profile.history.length + (profile.cardHistory?.length ?? 0)
   const recent = ongoing[0]
   const isDesk = route.section === 'play' || route.section === 'review'
   const isTable = route.section === 'table' || route.section === 'card-review'
@@ -155,7 +153,7 @@ export default function App() {
       : setup === 'xiangqi' && handicap !== undefined ? { handicapPiece } : undefined
     const variant = configuredRules(setup, gridOptions).variant + (setup === 'flight' ? ` · ${playerCounts[flightOptions.players]}`
       : setup !== 'xiangqi' || handicap === undefined ? '' : ` · ${rules[setup].sides[handicap]}${xiangqiHandicaps[handicapPiece]}`)
-    const match: Match = { id: makeId(), game: setup, variant, mode: setupMode, human, level, handicap,
+    const match: Match = { id: makeId(), ruleVersion: 1, game: setup, variant, mode: setupMode, human, level, handicap,
       flightOptions: setup === 'flight' ? flightOptions : undefined, gridOptions, started: new Date().toISOString(), moves: [] }
     const saved = await update(state => sameRecord(activeProfile(state).active[setup], profile.active[setup])
       ? saveMatch(state, match) : state)
@@ -211,7 +209,7 @@ export default function App() {
     if (!cardSetup) return
     const id = makeId()
     const match: CardMatch = {
-      id, seed: id, mode: cardMode, options: { game: cardSetup, mustBeat: cardSetup === 'shedding' && mustBeat,
+      id, seed: id, ruleVersion: 1, started: new Date().toISOString(), mode: cardMode, options: { game: cardSetup, mustBeat: cardSetup === 'shedding' && mustBeat,
         deckSize: cardSetup === 'shedding' ? deckSize : undefined, level: cardLevel },
       rules: cardSetup === 'landlord' ? '三人经典 · 叫分版 v1' : cardSetup === 'bigtwo' ? '四人家庭 · 方块 3 版 v1'
         : `三人每手 ${deckSize} 张 · ` + (mustBeat ? '有大必管' : '可主动过牌') + ' v1',
@@ -236,7 +234,7 @@ export default function App() {
       const cards = { ...account.cards, [game]: match }
       if (!next.result) return { ...account, cards }
       delete cards[game]
-      return { ...account, cards, cardHistory: [match, ...(account.cardHistory ?? []).filter(item => item.id !== match.id)] }
+      return { ...account, cards, cardHistory: [{ ...match, result: next.result, ended: new Date().toISOString() }, ...(account.cardHistory ?? []).filter(item => item.id !== match.id)] }
     }))
   }
 
@@ -295,7 +293,7 @@ export default function App() {
             <span className="quick-icon gold"><Users size={23} strokeWidth={1.7} /></span><span><strong>同屏对弈</strong><small>和身边的棋友下一盘</small></span><ArrowDownRight size={19} />
           </button>
           <button className="quick-card" onClick={() => navigate('history')}>
-            <span className="quick-icon violet"><Clock3 size={23} strokeWidth={1.7} /></span><span><strong>我的棋谱</strong><small>{profile.history.length ? `已保存 ${profile.history.length} 局` : '随时回看每一步'}</small></span><ArrowDownRight size={19} />
+            <span className="quick-icon violet"><Clock3 size={23} strokeWidth={1.7} /></span><span><strong>我的棋谱</strong><small>{completedCount ? `已保存 ${completedCount} 局` : '随时回看每一步'}</small></span><ArrowDownRight size={19} />
           </button>
         </div>
         <section className="library-section">
@@ -331,43 +329,23 @@ export default function App() {
           </button>)}
         </section>}
       </section>}
-      {route.section === 'history' && <section className="inner-page">
-        <div className="page-title page-title-with-action"><div><h1>我的棋谱</h1><p>{profile.name}的本地对局</p></div>
-          <button className="button secondary" disabled={!profile.history.length && !ongoing.length && !profile.cardHistory?.length &&
-            !Object.keys(profile.cards ?? {}).length} onClick={download}><ArrowDownToLine size={17} />导出记录</button></div>
-        <div className="stats-strip">
-          <div><span>已结束</span><strong>{profile.history.length}</strong></div>
-          <div><span>获胜</span><strong>{profile.history.filter(item => item.result.winner === (item.mode === 'ai' ? item.human : 0)).length}</strong></div>
-          <div><span>和棋</span><strong>{profile.history.filter(item => item.result.winner === null).length}</strong></div>
-        </div>
-        {!!ongoing.length && <section className="panel history-panel">
-          <div className="panel-title"><h2>进行中</h2></div>
-          {ongoing.map(item => <button key={item.id} className="history-row" onClick={() => continueMatch(item)}>
-            <GameIcon game={item.game} size="small" /><span><strong>{rules[item.game].name}</strong><small>{item.mode === 'ai' ? '人机' : '同屏'} · {item.moves.length} 步</small></span>
-            <span className="record-status">继续下棋</span><ChevronRight size={17} />
-          </button>)}
-        </section>}
-        <section className="panel history-panel">
-          <div className="panel-title"><h2>历史对局</h2><select aria-label="筛选棋类" value={filter} onChange={event => setFilter(event.target.value as typeof filter)}>
-            <option value="all">全部棋类</option>{games.map(game => <option value={game.id} key={game.id}>{game.name}</option>)}</select></div>
-          {profile.history.filter(item => filter === 'all' || item.game === filter).map(item => <button key={item.id} className="history-row" onClick={() => navigate('review', item.game, item.id)}>
-            <GameIcon game={item.game} size="small" /><span><strong>{rules[item.game].name}</strong><small>{shortDate(item.ended)} · {item.moves.length} 步</small></span>
-            <span className="record-status">{item.result.winner === null ? '和棋' : `${rules[item.game].sides[item.result.winner]}获胜`}</span><ChevronRight size={17} />
-          </button>)}
-          {!profile.history.some(item => filter === 'all' || item.game === filter) && <div className="empty-state"><Trophy size={28} /><p>这里还没有已结束的对局。</p><button className="button secondary" onClick={() => navigate('library')}>去下棋</button></div>}
-        </section>
-      </section>}
+      {route.section === 'history' && <HistoryPage key={profile.id} profile={profile} update={update} download={download}
+        board={(match, review) => review ? navigate('review', match.game, match.id) : continueMatch(match)}
+        card={(match, review) => navigate(review ? 'card-review' : 'table', match.options.game, match.id)}
+        library={() => navigate('library')} />}
       {route.section === 'settings' && <section className="inner-page settings-page">
         <div className="page-title"><h1>设置</h1><p>调整棋盘、声音和本地棋手。</p></div>
         <div className="panel settings-panel"><SettingsForm settings={data.settings} update={setSettings} /></div>
         <div className="panel settings-panel"><div className="settings-line"><span><strong>本地棋手</strong><small>{profile.name} · 档案仅保存在本设备</small></span><button className="button secondary" onClick={() => setProfilesOpen(true)}>管理档案</button></div></div>
       </section>}
-      {isDesk && (currentMatch ? <MatchDesk key={route.section + ':' + currentMatch.id} name={profile.name} match={currentMatch}
+      {isDesk && (currentMatch && !supportsBoardVersion(currentMatch.ruleVersion)
+        ? <p role="alert">当前版本无法打开这份棋规记录。原始棋谱可以从棋谱页导出。</p> : currentMatch ? <MatchDesk key={route.section + ':' + currentMatch.id} name={profile.name} match={currentMatch}
         settings={data.settings} reviewing={route.section === 'review'} paused={inMatchSettings || setup !== undefined} onMove={writeMove} onUndo={undo}
         onBack={() => navigate(route.section === 'review' ? 'history' : 'home')} onNew={() => openSetup(currentMatch.game, currentMatch.mode, currentMatch)}
         onReview={() => navigate('review', currentMatch.game, currentMatch.id)} onSettings={() => setInMatchSettings(true)} /> :
         <div className="empty-state"><CircleHelp size={28} /><p>当前棋手的档案里找不到这局棋。</p><button className="button secondary" onClick={() => navigate('library')}>返回棋类大厅</button></div>)}
-      {isTable && (currentCard ? <CardDesk key={route.section + ':' + currentCard.id} match={currentCard}
+      {isTable && (currentCard && !supportsCardVersion(currentCard.ruleVersion)
+        ? <p role="alert">当前版本无法打开这份牌规记录。原始牌谱可以从棋谱页导出。</p> : currentCard ? <CardDesk key={route.section + ':' + currentCard.id} match={currentCard}
         settings={data.settings} profileName={profile.name} reviewing={route.section === 'card-review'} paused={inMatchSettings || cardSetup !== undefined}
         save={writeCard} onBack={() => navigate('cards')} onSettings={() => setInMatchSettings(true)}
         onReview={() => navigate('card-review', currentCard.options.game, currentCard.id)}
@@ -500,46 +478,5 @@ function SettingsForm({ settings, update }: { settings: Settings; update: (patch
     <label className="settings-line"><span><strong>棋盘配色</strong><small>象棋、五子棋和围棋</small></span><select aria-label="棋盘配色" value={settings.boardTheme}
       onChange={event => update({ boardTheme: event.target.value === 'jade' ? 'jade' : 'wood' })}><option value="wood">原木</option><option value="jade">青玉</option></select>
     </label>
-  </>
-}
-
-function GoSetup({ options, update }: { options: GoOptions; update: (value: GoOptions) => void }) {
-  return <>
-    <label className="settings-line"><strong>棋盘路数</strong><select aria-label="棋盘路数" value={options.size} onChange={event => {
-      const size = Number(event.target.value) as GoOptions['size']
-      update({ ...options, size, review: size > 9 || options.review })
-    }}><option value="9">9 路快局</option><option value="13">13 路</option><option value="19">19 路</option></select></label>
-    <details className="flight-config" open={options.size > 9 || undefined}>
-      <summary>围棋规则设置</summary>
-      <label>白方贴目<select aria-label="白方贴目" value={options.komi}
-        onChange={event => update({ ...options, komi: Number(event.target.value) as GoOptions['komi'] })}>
-        <option value="0.5">半目</option><option value="5.5">5.5 目</option><option value="7.5">7.5 目</option></select></label>
-      <label>固定让子<select aria-label="固定让子" value={options.handicap} onChange={event => {
-        const handicap = Number(event.target.value) as GoOptions['handicap']
-        update({ ...options, handicap, komi: handicap ? 0.5 : defaultGo.komi })
-      }}><option value="0">分先</option><option value="2">让 2 子</option><option value="3">让 3 子</option><option value="4">让 4 子</option></select></label>
-      <label>终局双方确认<input type="checkbox" className="toggle" checked={options.review}
-        onChange={event => update({ ...options, review: event.target.checked })} /></label>
-    </details>
-  </>
-}
-
-function FlightSetup({ options, update }: { options: FlightOptions; update: (value: FlightOptions) => void }) {
-  return <>
-    <div className="field-title">机队人数</div>
-    <div className="choice-grid three">{([2, 3, 4] as const).map(players =>
-      <button className={`choice ${players === options.players ? 'choice-active' : ''}`} aria-pressed={players === options.players}
-        key={players} onClick={() => update({ ...options, players })}>{playerCounts[players]}</button>)}</div>
-    <details className="flight-config">
-      <summary>飞行规则设置</summary>
-      <label>每队飞机<select aria-label="每队飞机" value={options.fleet} onChange={event => update({ ...options, fleet: event.target.value === '2' ? 2 : 4 })}>
-        <option value="4">四架</option><option value="2">两架快局</option></select></label>
-      <label>起飞点数<select aria-label="起飞点数" value={options.takeoff} onChange={event => update({ ...options, takeoff: event.target.value === 'one-or-six' ? 'one-or-six' : 'six' })}>
-        <option value="six">仅 6 点</option><option value="one-or-six">1 或 6 点</option></select></label>
-      <label>超过终点<select aria-label="超过终点" value={options.overshoot} onChange={event => update({ ...options, overshoot: event.target.value === 'exact' ? 'exact' : 'bounce' })}>
-        <option value="bounce">按多出点数反弹</option><option value="exact">该飞机不能走</option></select></label>
-      <label>同色格跳四格<input aria-label="同色格跳四格" className="toggle" type="checkbox" checked={options.colorJump}
-        onChange={event => update({ ...options, colorJump: event.target.checked })} /></label>
-    </details>
   </>
 }

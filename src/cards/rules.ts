@@ -10,6 +10,10 @@ export type HandKind = 'single' | 'pair' | 'triple' | 'tripleSingle' | 'triplePa
   | 'flush' | 'fullHouse' | 'fourOne' | 'straightFlush'
 type Pattern = { kind: HandKind; high: number; size: number; tie?: number }
 export type CardMatch = {
+  ruleVersion?: number
+  started?: string
+  ended?: string
+  result?: NonNullable<Table['result']>
   id: string; rules: string; options: Options; mode: CardMode; seed: string; actions: CardAction[]
 }
 export type Table = {
@@ -269,6 +273,7 @@ export function advance(table: Table, action: CardAction): Table {
 }
 
 export function framesFor(match: CardMatch) {
+  const { deal, advance } = cardRules(match.ruleVersion)
   const frames = [deal(match.options, match.seed)]
   for (const action of match.actions) {
     const prior = frames.at(-1)!
@@ -307,4 +312,17 @@ export function recommendation(table: Table, ai = false): CardAction {
     if (value > best) { cards = candidate; best = value }
   }
   return cards ? { type: 'play', cards: cards.slice() } : { type: 'pass' }
+}
+
+const cardV1 = { deal, advance, canPass, classify, recommendation }
+const cardVersions: ReadonlyMap<number, typeof cardV1> = new Map([[1, cardV1]])
+
+export function supportsCardVersion(version = 1) {
+  return cardVersions.has(version)
+}
+
+export function cardRules(version = 1) {
+  const rules = cardVersions.get(version)
+  if (!rules) throw new Error('无法识别牌规版本 ' + version)
+  return rules
 }

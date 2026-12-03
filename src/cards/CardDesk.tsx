@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { announceSequence, effect, stopVoice, unlockAudio } from '../audio'
 import type { Settings } from '../store'
 import { Dialog } from '../ui'
-import { advance, canPass, classify, deal, faceOf, labels, names, recommendation, seatList, suitOf } from './rules'
+import { cardRules, classify, faceOf, labels, names, seatList, suitOf } from './rules'
 import type { CardAction, CardMatch, Seat, Table } from './rules'
 import { speechForCards } from './voice'
 import { ReplayControls } from '../ReplayControls'
@@ -54,7 +54,8 @@ type Props = {
 }
 
 export function CardDesk({ match, settings, profileName, reviewing: requestedReview, paused, onBack, onReview, onNew, onSettings, save }: Props) {
-  const initial = useCallback(() => deal(match.options, match.seed), [match.options, match.seed])
+  const { deal, advance, canPass, classify, recommendation } = cardRules(match.ruleVersion)
+  const initial = useCallback(() => deal(match.options, match.seed), [deal, match.options, match.seed])
   const { frames, failedStep } = useTimeline(match.id, initial, advance, match.actions)
   const reviewing = requestedReview || failedStep !== undefined
   const [step, setStep] = useState(failedStep && !requestedReview ? frames.length - 1 : 0)

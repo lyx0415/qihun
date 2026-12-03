@@ -1,0 +1,72 @@
+import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+const old = readFileSync(new URL('./fixtures/legacy-backup.json', import.meta.url))
+
+test('旧档预览、统一历史、跨档案恢复和重复导入', async ({ page }) => {
+  async function preview(buffer: Buffer) {
+    await page.getByRole('button', { name: '导入记录' }).click()
+    await page.locator('input[type=file]').setInputFiles({ name: 'qihun.json', mimeType: 'application/json', buffer })
+  }
+  await page.goto('/#history')
+  await preview(old)
+  await expect(page.getByRole('dialog')).toContainText('可导入 5 局')
+  await expect(page.locator('.history-row')).toHaveCount(0)
+  await page.getByRole('button', { name: '确认导入' }).click()
+  await expect(page.locator('.history-row')).toHaveCount(5)
+  await page.getByLabel('筛选玩法').selectOption('shedding')
+  await expect(page.locator('.history-row')).toHaveCount(2)
+  await expect(page.locator('.history-row').first()).toContainText('时间未知')
+  await page.locator('.history-row').first().click()
+  await expect(page.getByRole('heading', { name: '跑得快复盘' })).toBeVisible()
+  await page.getByRole('button', { name: '最后一步' }).click()
+  await expect(page.getByLabel('复盘进度')).toHaveValue('39')
+  await page.goto('/#history')
+  await page.getByRole('button', { name: '导出记录' }).click()
+  const exported = await page.getByLabel('对局 JSON').inputValue()
+  expect(JSON.parse(exported).version).toBe(2)
+  await page.getByRole('button', { name: '关闭' }).click()
+  await page.locator('.top-profile').click()
+  await page.getByRole('textbox', { name: '新棋手昵称' }).fill('恢复测试')
+  await page.getByRole('button', { name: '创建' }).click()
+  await expect(page.locator('.history-row')).toHaveCount(0)
+  await preview(Buffer.from(exported))
+  await page.getByRole('button', { name: '确认导入' }).click()
+  await expect(page.locator('.history-row')).toHaveCount(5)
+  await page.reload()
+  await expect(page.locator('.history-row')).toHaveCount(5)
+  await preview(Buffer.from(exported))
+  await expect(page.getByRole('dialog')).toContainText('相同局号跳过 5 局')
+  await expect(page.getByRole('button', { name: '确认导入' })).toBeDisabled()
+})
+
+test('导入预览期间另一页开局，保留该局并恢复其余进行中的牌桌', async ({ page, context }) => {
+  const active = { id: 'restored-board', game: 'gomoku', mode: 'local', level: 'medium', human: 0,
+    started: '2026-11-28T00:00:00Z', variant: '标准', moves: [{ type: 'play', to: 112 }] }
+  const cards = { id: 'restored-table', seed: 'landlord-test', options: { game: 'landlord', mustBeat: false },
+    mode: 'local', rules: '经典', actions: [{ type: 'bid', value: 3 }] }
+  const data = { version: 1, name: '另一设备', active: { gomoku: active }, cards: { landlord: cards }, history: [] }
+  await page.goto('/#history')
+  await page.getByRole('button', { name: '导入记录' }).click()
+  await page.locator('input[type=file]').setInputFiles({ name: 'games.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) })
+  await expect(page.getByRole('dialog')).toContainText('可导入 2 局')
+  const other = await context.newPage()
+  await other.goto('/#library')
+  await other.locator('.game-card').filter({ hasText: '五子棋' }).click()
+  await other.getByRole('button', { name: '同屏对弈' }).click()
+  await other.getByRole('button', { name: '开始对弈' }).click()
+  await other.locator('[data-cell="113"]').click()
+  await expect(other.locator('.move-row')).toHaveCount(1)
+  await page.getByRole('button', { name: '确认导入' }).click()
+  await expect(page.getByRole('status')).toContainText('已导入 1 局')
+  await page.reload()
+  await page.getByRole('button', { name: /斗地主.*继续牌局/ }).click()
+  await expect(page.getByRole('button', { name: '我已接手' })).toBeVisible()
+  await page.getByRole('button', { name: '我已接手' }).click()
+  await page.getByRole('button', { name: '提示', exact: true }).click()
+  await page.getByRole('button', { name: '出牌', exact: true }).click()
+  await expect(page.locator('.move-row')).toHaveCount(2)
+  await page.goto('/#history')
+  await page.getByRole('button', { name: /五子棋.*继续下棋/ }).click()
+  expect(page.url()).toBe(other.url())
+  await expect(page.locator('.move-row')).toHaveCount(1)
+})

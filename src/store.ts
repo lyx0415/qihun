@@ -28,6 +28,7 @@ export type Settings = {
   cardSkin: 'ivory' | 'midnight'
 }
 export type Match = {
+  ruleVersion?: number
   id: string
   game: GameId
   variant: string
@@ -41,7 +42,7 @@ export type Match = {
   moves: Move[]
 }
 export type Completed = Match & { ended: string; result: Result }
-type Profile = {
+export type Profile = {
   id: string
   name: string
   active: Partial<Record<GameId, Match>>
@@ -187,7 +188,8 @@ export function useStore() {
     }
   }, [])
 
-  const update = useCallback((edit: (old: AppData) => AppData) => {
+  const update = useCallback((edit: (old: AppData) => AppData, requireSave = false) => {
+    if (requireSave && !writable.current) return Promise.resolve(false)
     const apply = (latest: AppData) => latest.current === data.current ? edit(latest) : latest
     if (native || !writable.current) {
       const prior = current.current
@@ -196,14 +198,18 @@ export function useStore() {
       current.current = next
       setData(next)
       if (writable.current) {
-        writes.current = writes.current.then(async () => {
+        const saved = writes.current.then(async () => {
           try {
             await Preferences.set({ key, value: JSON.stringify(next) })
             setError('')
+            return true
           } catch {
             setError('本地保存失败，请检查设备空间。')
+            return false
           }
         })
+        writes.current = saved.then(() => {})
+        if (requireSave) return saved
       }
       return Promise.resolve(true)
     }
@@ -253,5 +259,12 @@ export function useStore() {
 
 export function exportHistory(data: AppData) {
   const { name, active, history, cards, cardHistory } = activeProfile(data)
-  return JSON.stringify({ version: 1, name, exported: new Date().toISOString(), active, history, cards, cardHistory }, null, 2)
+  const versioned = <T extends Match | CardMatch>(match: T) => ({ ...match, ruleVersion: match.ruleVersion ?? 1 })
+  return JSON.stringify({
+    version: 2, name, exported: new Date().toISOString(),
+    active: Object.fromEntries(Object.entries(active).map(([game, match]) => [game, versioned(match)])),
+    history: history.map(versioned),
+    cards: Object.fromEntries(Object.entries(cards ?? {}).map(([game, match]) => [game, versioned(match)])),
+    cardHistory: (cardHistory ?? []).map(versioned),
+  }, null, 2)
 }

@@ -13,11 +13,23 @@ import { createXiangqi, xiangqi } from './xiangqi'
 export const rules: Record<GameId, Rules> = { xiangqi, gomoku, go, chess, jungle, flight, dark, reversi, checkers }
 export const games = Object.values(rules)
 
-export function configuredRules(game: GameId, grid?: GridOptions) {
+function configureV1(game: GameId, grid?: GridOptions) {
   if (game === 'go' && grid && 'komi' in grid) return createGo(grid)
   if (game === 'gomoku' && grid && 'exactFive' in grid) return createGomoku(grid)
   if (game === 'xiangqi' && grid && 'handicapPiece' in grid) return createXiangqi(grid)
   return rules[game]
+}
+
+const versions: ReadonlyMap<number, typeof configureV1> = new Map([[1, configureV1]])
+
+export function supportsBoardVersion(version = 1) {
+  return versions.has(version)
+}
+
+export function configuredRules(game: GameId, grid?: GridOptions, version = 1) {
+  const configure = versions.get(version)
+  if (!configure) throw new Error('无法识别棋规版本 ' + version)
+  return configure(game, grid)
 }
 
 export function play(game: Rules, position: Position, move: Move): Position {
